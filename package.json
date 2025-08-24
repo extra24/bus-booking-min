@@ -1,0 +1,16 @@
+{
+  "name": "bus-booking-min",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start:mock": "node mock-api.js"
+  },
+  "dependencies": {
+    "@aws-sdk/client-apigatewaymanagementapi": "^3.645.0",
+    "@aws-sdk/client-dynamodb": "^3.645.0",
+    "@aws-sdk/client-sqs": "^3.645.0",
+    "cors": "^2.8.5",
+    "express": "^4.19.2",
+    "lts": "^2.0.0"
+  }
+}

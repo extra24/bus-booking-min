@@ -1,0 +1,186 @@
+<!DOCTYPE html>
+<html lang="ko">
+  <head>
+    <meta charset="UTF-8" />
+    <title>버스 예매 시스템</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+      body {
+        font-family: Inter, system-ui, Arial;
+        background: #f3f4f6;
+      }
+      code {
+        word-break: break-all;
+      }
+    </style>
+  </head>
+  <body class="flex items-center justify-center min-h-screen p-4">
+    <div class="bg-white p-8 rounded-2xl shadow-xl w-full max-w-lg">
+      <h1 class="text-3xl font-bold text-center text-gray-800 mb-6">
+        🚌 버스 예매 시스템
+      </h1>
+      <p class="text-sm text-gray-500 text-center mb-8">
+        API Gateway + Lambda + SQS + (선택) WebSocket
+      </p>
+
+      <div class="space-y-4">
+        <div>
+          <label class="block text-sm font-medium text-gray-700">노선</label>
+          <select
+            id="route"
+            class="mt-1 block w-full rounded-md border-gray-300 shadow-sm focus:border-indigo-300 focus:ring focus:ring-indigo-200"
+          >
+            <option>서울→부산</option>
+            <option>서울→광주</option>
+            <option>부산→서울</option>
+          </select>
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-gray-700">날짜</label>
+          <input
+            type="date"
+            id="date"
+            class="mt-1 block w-full rounded-md border-gray-300 shadow-sm"
+          />
+        </div>
+        <div>
+          <label class="block text-sm font-medium text-gray-700">인원</label>
+          <input
+            type="number"
+            id="passengers"
+            min="1"
+            value="1"
+            class="mt-1 block w-full rounded-md border-gray-300 shadow-sm"
+          />
+        </div>
+        <button
+          id="book"
+          class="w-full py-2 px-4 rounded-md text-white bg-indigo-600 hover:bg-indigo-700"
+        >
+          예매하기
+        </button>
+      </div>
+
+      <div
+        class="mt-6 p-4 bg-gray-100 rounded-lg text-sm text-gray-700 font-mono"
+      >
+        <div class="flex items-center justify-between">
+          <h2 class="text-base font-semibold text-gray-800">시스템 현황</h2>
+          <span id="wsState" class="text-xs text-gray-500">WS: off</span>
+        </div>
+        <table class="w-full mt-2">
+          <tbody class="divide-y divide-gray-300">
+            <tr>
+              <td class="py-1">총 처리 건수(Processed):</td>
+              <td id="processed" class="py-1 text-right">0</td>
+            </tr>
+            <tr>
+              <td class="py-1">예매 성공률:</td>
+              <td id="rate" class="py-1 text-right">0%</td>
+            </tr>
+          </tbody>
+        </table>
+        <p class="text-[11px] text-gray-500 mt-2">
+          ※ 성공률 = (success / processed) × 100
+        </p>
+      </div>
+
+      <div class="mt-4 text-xs text-gray-500 space-y-1">
+        <p>HTTP API: <code id="httpUrl">[미설정]</code></p>
+        <p>WebSocket: <code id="wsUrl">[선택]</code></p>
+      </div>
+    </div>
+
+    <script>
+      // === 엔드포인트 설정 ===
+      const HTTP_API_BASE =
+        localStorage.getItem("HTTP_API_BASE") || "http://127.0.0.1:4000"; // 로컬 모의 서버
+      const WS_URL = localStorage.getItem("WS_URL") || ""; // 실배포에서만 설정
+
+      document.getElementById("httpUrl").textContent =
+        HTTP_API_BASE || "[미설정]";
+      document.getElementById("wsUrl").textContent = WS_URL || "[선택]";
+
+      const elProcessed = document.getElementById("processed");
+      const elRate = document.getElementById("rate");
+      const elWsState = document.getElementById("wsState");
+
+      const d = document.getElementById("date");
+      d.value = new Date().toISOString().slice(0, 10);
+
+      function renderStats(s) {
+        const processed = Number(s?.processed ?? 0);
+        const success = Number(s?.success ?? 0);
+        const rate =
+          processed > 0 ? ((success / processed) * 100).toFixed(1) + "%" : "0%";
+        elProcessed.textContent = String(processed);
+        elRate.textContent = rate;
+      }
+
+      document.getElementById("book").addEventListener("click", async () => {
+        const body = {
+          userId: "user-" + Math.random().toString(36).slice(2, 9),
+          route: document.getElementById("route").value,
+          date: document.getElementById("date").value,
+          passengers: Math.max(
+            1,
+            Number(document.getElementById("passengers").value || 1)
+          ),
+        };
+        if (!HTTP_API_BASE)
+          return alert("HTTP_API_BASE 먼저 설정하세요(localStorage).");
+        try {
+          const res = await fetch(`${HTTP_API_BASE}/api/book-bus`, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body),
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        } catch (e) {
+          alert("요청 실패: " + (e?.message || e));
+        }
+      });
+
+      async function pollStats() {
+        try {
+          const r = await fetch(`${HTTP_API_BASE}/api/stats`, {
+            cache: "no-store",
+          });
+          const j = await r.json().catch(() => ({}));
+          renderStats(j);
+        } catch {}
+      }
+
+      if (WS_URL) {
+        try {
+          const ws = new WebSocket(WS_URL);
+          elWsState.textContent = "WS: connecting...";
+          ws.onopen = () => (elWsState.textContent = "WS: connected");
+          ws.onmessage = (ev) => {
+            try {
+              const msg = JSON.parse(ev.data || "{}");
+              if (msg?.type === "stats")
+                renderStats(msg.payload || msg.data || msg);
+            } catch {}
+          };
+          ws.onerror = () => (elWsState.textContent = "WS: error");
+          ws.onclose = () => (elWsState.textContent = "WS: closed");
+          // 초기 폴링 1회
+          pollStats();
+        } catch {
+          pollStats();
+          setInterval(pollStats, 2000);
+        }
+      } else {
+        pollStats();
+        setInterval(pollStats, 2000);
+      }
+
+      // 편의: 콘솔에서
+      // localStorage.setItem('HTTP_API_BASE','https://<HTTP_API_ID>.execute-api.ap-northeast-2.amazonaws.com/prod');
+      // localStorage.setItem('WS_URL','wss://<WS_API_ID>.execute-api.ap-northeast-2.amazonaws.com/prod');
+      // location.reload();
+    </script>
+  </body>
+</html>
